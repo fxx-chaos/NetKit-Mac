@@ -14,6 +14,7 @@ def test_measurements():
         "import Foundation",
         section("Core", "struct Reading:", "func shortTime"),
         section("Core", "struct DesktopFacts:", "struct LocalReport:"),
+        section("Shared", "struct CardData:", "enum RowMark:"),
         section("Monitor", "struct Meter {", "private final class LocalSampler"),
         section("Session", "enum MeasurementPolicy {", "final class Dashboard:"),
         """
@@ -88,6 +89,35 @@ def test_measurements():
             let fresh=MeasurementPolicy.freshBrowserSample(now.addingTimeInterval(-Double(age)),now:now)
             precondition(fresh == (age >= 0 && age < 1900))
         }
+        func next(_ age:Double, _ sample:Bool, _ failures:Int, enabled:Bool=true)->Bool {
+            let at=MeasurementPolicy.nextBrowserCheck(enabled:enabled,last:now.addingTimeInterval(-age),
+                hasSample:sample, failures:failures,now:now)
+            return at.map { $0 <= now } ?? false
+        }
+        precondition(!next(2000,true,0,enabled:false))
+        precondition(!next(1499,true,0) && next(1500,true,0))
+        precondition(!next(179,false,1) && next(180,false,1))
+        precondition(!next(180,false,2) && next(1500,false,2))
+        precondition(!next(179,false,0) && next(180,false,0))
+        precondition(next(-1,true,0))
+        precondition(MeasurementPolicy.nextBrowserCheck(enabled:true,last:nil,hasSample:false,failures:0) == .distantPast)
+        var card = CardData()
+        card.webRTC="example"
+        card.rtcOK=true
+        card.rtcRegion="sample"
+        card.safariDNS=["sample"]
+        card.safariRegion="sample"
+        card.resolverOK=true
+        card.browserAt=now
+        card.expireBrowser(at:now.addingTimeInterval(1899))
+        precondition(card.webRTC != nil && card.rtcOK == true && card.resolverOK == true)
+        card.expireBrowser(at:now.addingTimeInterval(1900))
+        precondition(card.webRTC == nil && card.rtcOK == nil && card.safariDNS.isEmpty && card.resolverOK == nil)
+        precondition(card.rtcRegion == nil && card.safariRegion == nil && card.browserPlaceholder=="已过期")
+        card.webFailed=true
+        precondition(card.browserPlaceholder=="读取失败")
+        card.testing=true
+        precondition(card.browserPlaceholder=="检测中…")
         print("Offline measurement policy passed")
         """
     ])

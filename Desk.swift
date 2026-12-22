@@ -15,7 +15,7 @@ private struct Grip:NSViewRepresentable {
 extension Dashboard {
     func region(_ ip:String?,resolver:Bool=false)->String? {
         guard !masked, let ip=ip else {return nil}
-        let measured=resolver ? browser?.facts.resolverCountries?[ip] : (ip==externalIP ? externalRegion:nil)
+        let measured=resolver ? freshBrowser?.facts.resolverCountries?[ip] : (ip==externalIP ? externalRegion:nil)
         return IPRegion.label(ip,observed:measured)
     }
     func card(_ live:LiveMonitor)->CardData {
@@ -46,7 +46,7 @@ extension Dashboard {
             else if d.exit != nil {d.exitOK=true}
         }
         if current && last?.1==false {d.exitOK=false}
-        if readyVPN, ready, let b=browser, MeasurementPolicy.freshBrowserSample(b.timestamp), last?.1 != false {
+        if readyVPN, ready, let b=freshBrowser, last?.1 != false {
             d.webRTC=b.facts.webRTC;d.browserAt=b.timestamp;d.rtcOK=b.facts.rtcOK;d.resolverOK=b.facts.resolverOK
             d.safariDNS=b.facts.resolvers ?? []
         }
@@ -59,6 +59,9 @@ extension Dashboard {
         }
         d.testing=job == .safari
         d.webFailed=browserFailure != nil
+        d.browserExpired = browser != nil && freshBrowser == nil
+        d.automatic = autoBrowser
+        d.nextBrowserAt = nextBrowserCheck.flatMap { $0 == .distantPast ? nil : $0 }
         #if PREVIEW || SMOKE
         d = CardData.privateExample()
         #endif
@@ -69,8 +72,7 @@ struct AddressList:View {
     @ObservedObject var m:Dashboard
     @Environment(\.dismiss) var dismiss
     var sample:BrowserMeasurement? {
-        guard m.ready, let b=m.browser, MeasurementPolicy.freshBrowserSample(b.timestamp) else {return nil}
-        return b
+        return m.ready ? m.freshBrowser : nil
     }
     func place(_ label:String?)->some View {Text(label ?? "").foregroundStyle(.secondary)}
     func val(_ v:String?)->String {m.masked ? "已隐藏":v ?? "待检测"}
@@ -95,13 +97,16 @@ struct AddressList:View {
                 }
             }.textSelection(.enabled)
             Divider()
+            Text(m.browserStatus).font(.callout).fixedSize(horizontal:false,vertical:true)
+            Text(m.browserRefreshText).font(.caption).foregroundStyle(.secondary)
+            Divider()
             Text("Claude 遥测").font(.headline)
             Text((m.facts.blocks==5 ? "桌面版已核对 5 条 Sentry 和 Datadog 拦截规则。":"桌面版规则待核对。")+(m.facts.code==true ? "Claude Code 的遥测和错误报告已配置为关闭。":"Claude Code 的遥测开关待核对。")+"仍可能有与聊天共用的请求。").fixedSize(horizontal:false,vertical:true)
             Divider()
             let dns=sample?.facts.resolvers ?? []
             Text("Safari DNS · \(dns.count) 个地址").font(.headline)
             ScrollView{
-                if dns.isEmpty {Text(m.reviewingFirewall ? "正在核对防火墙，请稍候。":(m.browserFailure ?? "点按 Safari 实测以获取解析器地址。")).foregroundStyle(.secondary)}
+                if dns.isEmpty {Text(m.reviewingFirewall ? "正在核对防火墙，请稍候。":(m.job == .safari ? "正在读取 Safari 检测页…" : "点按 Safari 实测以获取解析器地址。")).foregroundStyle(.secondary)}
                 else if m.masked {Text("地址已隐藏")}
                 else {
                     LazyVGrid(columns:[GridItem(.adaptive(minimum:211),alignment:.leading)],spacing:7) {

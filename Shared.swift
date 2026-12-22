@@ -19,6 +19,22 @@ struct CardData:Codable,Equatable {
     var systemRegions:[String]?
     var safariRegion:String?
     var browserAt:Date?
+    var browserExpired:Bool?
+    var automatic:Bool?
+    var nextBrowserAt:Date?
+    mutating func expireBrowser(at date:Date) {
+        guard let at=browserAt, date < at || date.timeIntervalSince(at) >= 1900 else {return}
+        browserAt=nil; browserExpired=true
+        webRTC=nil; rtcOK=nil; rtcRegion=nil
+        safariDNS=[]; resolverOK=nil; safariRegion=nil
+    }
+    var browserPlaceholder:String {
+        if testing {return "检测中…"}
+        if webFailed {return "读取失败"}
+        if browserExpired == true {return "已过期"}
+        if browserAt != nil {return "未取到地址"}
+        return automatic == true ? "待复测" : "待实测"
+    }
     var checkedAt:Date?
     // Keep each assessment separate, including when addresses are masked.
     var entryOK:Bool?
@@ -217,7 +233,7 @@ struct StatusFace:View {
         let result=card.systemDNS.prefix(2).joined(separator:"  ·  ")
         return result.isEmpty ? "待核对":result
     }
-    var webPlaceholder:String {card.testing ? "检测中…":card.webFailed ? "等待复测":"待实测"}
+    var webPlaceholder:String {card.browserPlaceholder}
     var body:some View{
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:5){

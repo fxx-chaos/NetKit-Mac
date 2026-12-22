@@ -208,6 +208,15 @@ struct ToolsPage:View {
                         Divider().padding(.leading,66)
                         OptionRow(title:"Safari 实测",icon:"safari",caption:"打开 BrowserLeaks 核对 DNS 和 WebRTC，约需 20 秒。",button:"开始实测"){m.start(.safari)}
                         Divider().padding(.leading,66)
+                        Toggle(isOn:$m.autoBrowser) {
+                            VStack(alignment:.leading,spacing:4){
+                                Text("每 25 分钟自动复测").font(.system(size:14,weight:.semibold))
+                                Text("访问 BrowserLeaks，网站会看到当前出口。检测后只关闭助手新建且未改动的测试页。")
+                                    .font(.system(size:12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                                Text(m.browserRefreshText).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.toggleStyle(.switch).padding(.leading,66).padding(.trailing,16).padding(.vertical,12)
+                        Divider().padding(.leading,66)
                         OptionRow(title:"观察连接",icon:"waveform",caption:"采样 Apps Connect 的 DNS 和 WebRTC 路径，持续 30 秒。",button:"开始观察"){m.start(.observe)}
                     }.disabled(m.refreshing)
                 }

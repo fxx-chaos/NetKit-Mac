@@ -58,11 +58,19 @@ class TestFlags(unittest.TestCase):
         self.flags(None,True,rtc=RTC.replace("Local IP Address\t-",""))
         self.flags(None,True,rtc=RTC.replace("Public IP Address\t1.1.1.1","Public IP Address\t-"))
         self.flags(None,None,rtc="",dns="")
-    def test_unstable(self):
+    def test_independent_stability(self):
         x=self.fake(dns=lambda t:DNS.replace("Taipei",str(t)))
-        self.assertIsNone(x["rtcOK"])
+        self.assertIs(x["rtcOK"], True)
+        self.assertEqual(x["webRTC"], "1.1.1.1")
         self.assertIsNone(x["resolverOK"])
-        self.assertNotIn("webRTC",x)
+        self.assertNotIn("resolvers",x)
+        self.assertEqual(x["state"], "warn")
+        y=self.fake(rtc=lambda t:RTC.replace("✓ No Leak",str(t)))
+        self.assertIsNone(y["rtcOK"])
+        self.assertNotIn("webRTC",y)
+        self.assertIs(y["resolverOK"], True)
+        self.assertEqual(y["resolvers"], ["8.8.8.8"])
+        self.assertEqual(y["state"], "warn")
     def test_location_order(self):
         dns=DNS.replace("1 Server","2 Servers")+"\n1.0.0.1\tCloudflare\tJapan, Tokyo"
         data=self.fake(dns=dns)
@@ -77,6 +85,87 @@ class TestFlags(unittest.TestCase):
             for kw in (dict(changed=True),dict(failed_vpn=True)):
                 with self.assertRaises(s.Stopped):
                     self.fake(dns=dns,**kw)
+
+class TestWindows(unittest.TestCase):
+    def exercise(self, auto=True, missing=None, changed=None, duplicate=False,
+                 cleanup_error=False, vpn_error=False, late_rtc=False):
+        self.log=[]
+        clock=[0]
+        def fake(action, page, deadline, win, marker):
+            self.log.append((action, page, win, marker))
+            if action == "start":
+                if missing == page:
+                    raise s.WindowUnavailable("missing")
+                return "1" if page == "dns" or duplicate else "2"
+            if action == "read":
+                if changed == page:
+                    raise s.WindowUnavailable("changed")
+                if page == "rtc" and late_rtc and clock[0] < 20:
+                    return ""
+                return DNS if page == "dns" else RTC
+            if cleanup_error:
+                raise s.WindowUnavailable("changed during cleanup")
+            return ""
+        def sleep(dt):
+            clock[0]+=dt
+        def check():
+            if vpn_error and clock[0] > 3:
+                raise s.Stopped("VPN changed")
+        with patch.object(s, "reference", return_value=REF), patch.object(
+                s, "check_vpn", side_effect=check), patch.object(s, "safari", side_effect=fake), patch.object(
+                s.time, "monotonic", side_effect=lambda:clock[0]), patch.object(s.time, "sleep",side_effect=sleep):
+            return s.run(True, auto)
+    def cleanup(self):
+        return [event[1:] for event in self.log if event[0] == "finish"]
+    def test_manual_retains_windows(self):
+        self.assertEqual(self.exercise(auto=False)["state"], "ok")
+        self.assertEqual(self.cleanup(), [])
+        self.assertTrue(all(event[3] is None for event in self.log))
+    def test_auto_tags_are_unique_and_bound(self):
+        self.assertEqual(self.exercise()["state"], "ok")
+        tags={p:tag for action,p,_,tag in self.log if action == "start"}
+        self.assertNotEqual(tags["rtc"], tags["dns"])
+        for action, page, win, tag in self.log:
+            self.assertRegex(tag, "^[0-9a-f]{32}$")
+            self.assertEqual(tag, tags[page])
+            if action != "start":
+                self.assertEqual(win, "2" if page=="rtc" else "1")
+        self.assertEqual(self.cleanup(), [("rtc","2",tags["rtc"]),("dns","1",tags["dns"])])
+    def test_unavailable_window_never_closed(self):
+        for failure in ("missing","changed"):
+            for page in ("dns","rtc"):
+                reply=self.exercise(**{failure:page})
+                self.assertEqual(reply["state"], "warn")
+                self.assertIs(reply["rtcOK"], None if page=="rtc" else True)
+                self.assertIs(reply["resolverOK"], None if page=="dns" else True)
+                self.assertEqual([p for p,_,_ in self.cleanup()], ["rtc" if page=="dns" else "dns"])
+                if failure == "changed":
+                    self.assertEqual(sum(a=="read" and p==page for a,p,_,_ in self.log), 1)
+    def test_slow_rtc_when_dns_unavailable(self):
+        reply=self.exercise(missing="dns",late_rtc=True)
+        self.assertIs(reply["rtcOK"], True)
+        self.assertIsNone(reply["resolverOK"])
+        self.assertNotIn("请核对两张 Safari 测试页。", reply["detail"])
+    def test_read_timeout_isolated(self):
+        with patch.object(s.subprocess,"run",side_effect=s.subprocess.TimeoutExpired("test",6)):
+            with self.assertRaises(s.WindowUnavailable):
+                s.safari("read","rtc",s.time.monotonic()+6,"1","a"*32)
+    def test_ambiguous_no_cleanup(self):
+        with self.assertRaises(s.Stopped):
+            self.exercise(duplicate=True)
+        self.assertEqual(self.cleanup(), [])
+    def test_stop_and_cleanup(self):
+        with self.assertRaises(s.Stopped):
+            self.exercise(vpn_error=True)
+        self.assertEqual(len(self.cleanup()),2)
+        self.assertEqual(self.exercise(cleanup_error=True)["state"],"ok")
+    def test_no_untagged_close(self):
+        with patch.object(s.subprocess,"run") as proc:
+            for win,marker in (("1",None),("1","wrong"),("invalid","a"*32),("0","a"*32)):
+                with self.assertRaises(s.Stopped):
+                    s.safari("finish","rtc",100,win,marker)
+            proc.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

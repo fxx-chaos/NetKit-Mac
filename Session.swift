@@ -42,6 +42,15 @@ enum MeasurementPolicy {
         return reviewingFirewall && (!isReady(new) || previous.entry == nil ||
                                       current.entry == nil || current.dns.isEmpty)
     }
+    // Keep retry state separate from the exit probe. A failed poll gets one
+    // early retry, then returns to the normal interval even if Safari is blocked.
+    static func nextBrowserCheck(enabled:Bool, last:Date?, hasSample:Bool,
+                                 failures:Int, now:Date=Date()) -> Date? {
+        guard enabled else {return nil}
+        guard let last=last, last <= now else {return .distantPast}
+        let retry = failures == 1 || (failures == 0 && !hasSample)
+        return last.addingTimeInterval(retry ? 180 : 1500)
+    }
     static func freshBrowserSample(_ timestamp:Date, now:Date=Date())->Bool {
         let age=now.timeIntervalSince(timestamp)
         return age >= 0 && age < 1900
@@ -71,7 +80,39 @@ final class Dashboard: ObservableObject {
     @Published var masked=UserDefaults.standard.bool(forKey:"PrivateWidgetIPs") {
         didSet {UserDefaults.standard.set(masked,forKey:"PrivateWidgetIPs")}
     }
+    @Published var autoBrowser = UserDefaults.standard.bool(forKey:"AutoSafariEvery25Minutes") {
+        didSet {
+            UserDefaults.standard.set(autoBrowser,forKey:"AutoSafariEvery25Minutes")
+            if autoBrowser && freshBrowser == nil {lastBrowserAttempt=nil; browserFailures=0}
+            iconUpdate?()
+        }
+    }
     var requestBrowserAtStart=false
+    private var lastBrowserAttempt:Date?
+    private var browserFailures=0
+    var freshBrowser:BrowserMeasurement? {
+        guard let b=browser, MeasurementPolicy.freshBrowserSample(b.timestamp) else {return nil}
+        return b
+    }
+    var nextBrowserCheck:Date? {
+        MeasurementPolicy.nextBrowserCheck(enabled:autoBrowser,last:lastBrowserAttempt,
+            hasSample:freshBrowser != nil,failures:browserFailures)
+    }
+    var browserRefreshText:String {
+        if job == .safari {return "正在检测 Safari 的 WebRTC 和 DNS"}
+        guard let when=nextBrowserCheck else {return "自动复测已关闭"}
+        if when <= Date() {return "等待网络核验通过后自动复测"}
+        return "下次自动复测 " + shortTime(when)
+    }
+    var browserStatus:String {
+        if job == .safari {return "Safari 检测中…"}
+        if let failure=browserFailure {return failure}
+        guard let b=freshBrowser else {return browser == nil ? "Safari 待实测" : "Safari 样本已过期"}
+        if b.facts.rtcOK == false {return "WebRTC 结果异常，请检查实测详情"}
+        if b.facts.webRTC == nil {return "未取得 WebRTC 公网候选地址"}
+        if b.facts.rtcOK == nil {return "WebRTC 结果不完整"}
+        return "WebRTC 已核对 · DNS " + String(b.facts.resolvers?.count ?? 0) + " 个" + (b.facts.resolverOK == true ? "" : " · 待查")
+    }
     private var autoAttempt=Date.distantPast
     private var quiet=false
     func updateAddressIfNeeded(){
@@ -79,7 +120,7 @@ final class Dashboard: ObservableObject {
         return
         #else
         guard ready, reading("maintenance").ok, !refreshing, !loading, updated != nil else{return}
-        if requestBrowserAtStart {
+        if requestBrowserAtStart || (nextBrowserCheck.map { $0 <= Date() } ?? false) {
             requestBrowserAtStart=false;autoAttempt=Date()
             start(.safari,skipDialog:true,quietly:true)
             return
@@ -92,7 +133,7 @@ final class Dashboard: ObservableObject {
         #endif
     }
     func showResolvers(){
-        if browser?.facts.resolvers?.isEmpty != false {start(.safari);return}
+        if freshBrowser?.facts.resolvers?.isEmpty != false {start(.safari);return}
         guard !masked else{return}
         reveal?()
         if selected==nil && !showAll {showDNS=true}
@@ -103,7 +144,7 @@ final class Dashboard: ObservableObject {
     var meterLabel:String {
         let entry=facts.entry==nil ? "入口待查":"入口已核实"
         let address=externalIP==nil ? "出口待测":"出口已测"
-        let web=browser.map{($0.facts.webRTC==nil ? "WebRTC 待查":"WebRTC 已测")+" · DNS "+String($0.facts.resolvers?.count ?? 0)+" 个"+($0.verified ? " · 通过":" · 需核对")} ?? (browserFailure ?? "Safari 待测")
+        let web=browserStatus + " · " + browserRefreshText
         let note=exitResult.flatMap{$0.data.good ? nil:$0.data.detail}
         return entry+" · "+address+" · "+web+(note.map{"\n"+$0} ?? "")
     }
@@ -199,7 +240,12 @@ final class Dashboard: ObservableObject {
             guard alert.runModal() == .alertFirstButtonReturn else {return}
         }
         quiet=quietly
-        if action == .safari {browser=nil;browserFailure=nil}
+        if action == .safari {
+            lastBrowserAttempt=Date()
+            browserFailure=nil
+            // Keep a verified result during refresh, only up to its original expiry.
+            if freshBrowser == nil { browser=nil }
+        }
         job=action; began=Date()
         let epoch=generation
         phase="正在核对 VPN、DNS、LuLu 和出口"
@@ -229,13 +275,13 @@ final class Dashboard: ObservableObject {
                     self.began=Date()
                 }
                 if action == .safari {
-                    let (result,measured)=browserDetails()
+                    let (result,measured)=browserDetails(automated:quietly)
                     DispatchQueue.main.async {
                         guard self.generation==epoch else {
                             self.finish(action,Outcome("warn","网络已变化","本次 Safari 检测已作废。请重新检测。"));return
                         }
                         self.browser=measured
-                        self.browserFailure=measured == nil ? result.headline:nil
+                        self.browserFailure=measured == nil ? result.detail:nil
                         self.finish(action,result)
                     }
                 }else {self.finish(action,observe())}
@@ -246,6 +292,13 @@ final class Dashboard: ObservableObject {
     private func finish(_ action:Job,_ value:Outcome) {
         DispatchQueue.main.async {
             guard self.job==action else{return}
+            if action == .safari {
+                if !value.good && self.browserFailure == nil && self.browser == nil {
+                    self.browserFailure=value.headline
+                }
+                let missing = self.browser?.facts.rtcOK == nil || self.browser?.facts.resolverOK == nil
+                self.browserFailures = missing ? min(2,self.browserFailures+1) : 0
+            }
             let record=Record(job:action.label,data:value)
             self.recent.insert(record,at:0)
             if self.recent.count>12 {self.recent.removeLast()}

@@ -112,8 +112,10 @@ func checkDetails(_ reset:Bool, _ addresses:Bool=true) -> (Outcome,String?,Strin
     return (Outcome(passed ? "ok":"bad",heading,msg.isEmpty ? "检查未返回结果，请稍后重试。":msg),ip,ip == nil ? nil:region)
 }
 func safariTest() -> Outcome {browserDetails(false).0}
-func browserDetails(_ addresses:Bool=true) -> (Outcome,BrowserMeasurement?) {
-    let out=runTool("safari.py",args:addresses ? ["--addresses"]:[],timeout:100)
+func browserDetails(_ addresses:Bool=true, automated:Bool=false) -> (Outcome,BrowserMeasurement?) {
+    var flags = addresses ? ["--addresses"] : []
+    if automated { flags.append("--auto") }
+    let out=runTool("safari.py",args:flags,timeout:100)
     guard let reply=try? JSONDecoder().decode(Outcome.self,from:Data(out.message.utf8)) else {
         return (Outcome("bad","Safari 测试未完成",out.code==124 ? out.message:"请检查 Safari 自动化权限或测试页的连接。"),nil)
     }

@@ -12,6 +12,7 @@ if args==["--widget-status"] {
         func mark(_ value:Bool?)->String{v.displayed(.result(value)).label}
         print("系统组件",v.widgetAdded.map{$0 ? "已添加":"未添加"} ?? "待确认","入口",mark(v.entryOK),"出口",mark(v.exitOK),"系统 DNS",mark(v.dnsOK),"WebRTC",mark(v.rtcOK),"Safari DNS",mark(v.resolverOK),"Claude",v.displayed(v.telemetryMark).label)
         print("节点正常",v.healthy,"入口",v.entry != nil,"出口",v.exit != nil,"系统DNS",v.systemDNS.count,"WebRTC",v.webRTC != nil,"浏览器DNS",v.safariDNS.count,"遥测",v.telemetry,"检测中",v.testing,"已隐藏",v.hidden)
+        print("Safari 自动复测",v.automatic==true ? "25 分钟":"关闭","上次样本",v.browserAt.map(shortTime) ?? v.browserPlaceholder,"下次",v.nextBrowserAt.map(shortTime) ?? "—")
         let pairs=[(v.entry,v.entryRegion),(v.exit,v.exitRegion),(v.webRTC,v.rtcRegion),(v.safariDNS.first,v.safariRegion)]
         let rows=pairs.filter{$0.0 != nil}.count+min(2,v.systemDNS.count)
         let labels=pairs.filter{$0.0 != nil && $0.1 != nil}.count+(v.systemRegions?.count ?? 0)
@@ -41,7 +42,9 @@ final class Delegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         provider.publish(current)
         var comparable=current;comparable.stamp = .distantPast
         let age=Date().timeIntervalSince(lastPublish)
-        if (comparable != sent && (age>7 || current.hidden != sent?.hidden || current.healthy != sent?.healthy)) || age>=900 {
+        let finished = sent?.testing == true && !current.testing
+        let changed = current.browserAt != sent?.browserAt || current.browserExpired != sent?.browserExpired
+        if (comparable != sent && (age>7 || finished || changed || current.hidden != sent?.hidden || current.healthy != sent?.healthy)) || age>=900 {
             sent=comparable;lastPublish=Date()
             WidgetCenter.shared.reloadTimelines(ofKind:CardData.kind)
         }

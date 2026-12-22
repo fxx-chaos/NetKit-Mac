@@ -303,7 +303,7 @@ final class LiveMonitor:ObservableObject {
         }
         if ["bad","warn"].contains(m.reading("traffic").state) {return m.reading("traffic").value}
         if let (_,ok)=lastExit(m), !ok {return "出口检查未通过"}
-        if m.browser?.verified==false {return "Safari 检测待查"}
+        if m.freshBrowser?.verified==false {return "Safari 检测待查"}
         if m.facts.code != true || m.facts.blocks != 5 {return "Claude 遥测待查"}
         if !m.reading("maintenance").ok {return "出口基准待确认"}
         return nil

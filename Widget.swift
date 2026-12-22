@@ -16,13 +16,24 @@ struct LocalProvider:TimelineProvider {
             let now=Date()
             var value=data ?? .absent()
             let staleTime=value.stamp.addingTimeInterval(1200)
+            value.expireBrowser(at:now)
             if staleTime<=now {value.stale=true}
             var items=[CardEntry(date:now,summary:value)]
-            if !value.shouldOpen && !value.stale {
-                value.stale=true
-                items.append(CardEntry(date:staleTime,summary:value))
+            // A new local snapshot does not extend an older browser sample.
+            // Age it out even if WidgetKit defers the next reload request.
+            var events=Set<Date>()
+            if !value.shouldOpen && !value.stale { events.insert(staleTime) }
+            if let at=value.browserAt { events.insert(at.addingTimeInterval(1900)) }
+            let timeout=now.addingTimeInterval(120)
+            if value.testing {events.insert(timeout)}
+            for event in events.sorted() where event>now {
+                value.expireBrowser(at:event)
+                if event>=staleTime {value.stale=true}
+                if value.testing && event>=timeout {value.testing=false; value.webFailed=true}
+                items.append(CardEntry(date:event,summary:value))
             }
-            completion(Timeline(entries:items,policy:.after(now.addingTimeInterval(900))))
+            let interval:TimeInterval = value.shouldOpen ? 120 : (data?.testing == true ? 90 : 900)
+            completion(Timeline(entries:items,policy:.after(now.addingTimeInterval(interval))))
         }
     }
 }

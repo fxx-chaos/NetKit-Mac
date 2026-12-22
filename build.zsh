@@ -29,7 +29,7 @@ info = {
     'CFBundleName':'NetKit', 'CFBundleDisplayName':'NetKit',
     'CFBundleDevelopmentRegion':'zh_CN','CFBundleLocalizations':['zh_CN'],
     'CFBundleExecutable':'NetKit','CFBundleIdentifier':'org.netkitmac.monitor',
-    'CFBundlePackageType':'APPL','CFBundleVersion':'8','CFBundleShortVersionString':'1.4.2',
+    'CFBundlePackageType':'APPL','CFBundleVersion':'9','CFBundleShortVersionString':'1.4.3',
     'CFBundleURLTypes':[{'CFBundleURLName':'org.netkitmac.monitor','CFBundleURLSchemes':['netkit-mac']}],
     'CFBundleSupportedPlatforms':['MacOSX'],'CFBundleInfoDictionaryVersion':'6.0',
     'LSUIElement':True, 'NSHighResolutionCapable':True, 'LSMinimumSystemVersion':'14.0',

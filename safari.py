@@ -5,6 +5,7 @@ import http.client
 import ipaddress
 import json
 import re
+import secrets
 import subprocess
 import sys
 import time
@@ -22,6 +23,10 @@ NO_LEAK = re.compile(r"[✔✓\s]*No Leak", re.I)
 
 class Stopped(Exception):
     """Only use fixed strings for diagnostics. Never print page content."""
+
+
+class WindowUnavailable(Stopped):
+    """Never close or read a window again once its identity is uncertain."""
 
 
 def result(state, headline, detail):
@@ -65,25 +70,40 @@ def check_vpn():
     raise Stopped("未能持续确认分流模式、指定节点和 DNS 接管。本次结果无效。")
 
 
-def safari(action, page, deadline, window=None):
-    cmd = ["/usr/bin/osascript", str(SCRIPT), action, page]
-    if window is not None:
+def safari(action, page, deadline, window=None, marker=None):
+    if action not in ("start", "read", "finish") or page not in ("dns", "rtc"):
+        raise Stopped("Safari 参数无效。")
+    if action == "finish" and marker is None:
+        raise Stopped("仅允许清理本次自动测试页。")
+    if marker is not None and not re.fullmatch("[0-9a-f]{32}", marker):
+        raise Stopped("测试标记无效。")
+    operation = action if marker is None else action + "-auto"
+    cmd = ["/usr/bin/osascript", str(SCRIPT), operation, page]
+    if action != "start":
+        if not window or not re.fullmatch("[1-9][0-9]{0,9}", window):
+            raise WindowUnavailable("无法确认本次测试窗口。")
         cmd.append(window)
+    if marker is not None:
+        cmd.append(marker)
     timeout = min(30 if action == "start" else 6, deadline - time.monotonic())
     if timeout <= 0:
         raise Stopped("Safari 响应超时。请检查网络并重试。")
     try:
         task = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
+        if action == "read":
+            raise WindowUnavailable("测试页读取超时，请稍后复测。")
         raise Stopped("Safari 未及时响应。请处理 Mac 上的自动化授权提示后重试。")
     if task.returncode:
         if any(code in task.stderr for code in ("-1743", "-1744", "-10004")):
             raise Stopped("请在系统设置的「隐私与安全性」中打开「自动化」，允许本工具控制 Safari 后重试。")
+        if "1402" in task.stderr:
+            raise WindowUnavailable("未找到新建的独立测试窗口。请检查 Safari 能否正常载入检测页。")
         if any(code in task.stderr for code in ("1401", "-1728", "-1719")):
-            raise Stopped("测试窗口已关闭、切换或跳转。请重试并保留两个原始检测页。")
+            raise WindowUnavailable("测试窗口已关闭、切换或跳转。请重试并保留两个原始检测页。")
         raise Stopped("无法读取 Safari 检测页。请确认已允许自动化且网页可以正常加载。")
     output = task.stdout.strip()
-    if action == "start" and not re.fullmatch("[0-9]{1,10}", output):
+    if action == "start" and not re.fullmatch("[1-9][0-9]{0,9}", output):
         raise Stopped("无法确认新建的检测窗口，已停止读取。")
     return output
 
@@ -208,52 +228,100 @@ def observed_checks(key, ref):
     return {"rtcOK": rtc, "resolverOK": resolver}
 
 
-def run(addresses=False):
+def run(addresses=False, auto=False):
     ref = reference()
     limit = time.monotonic() + 62
-    check_vpn()
-    dns_win = safari("start", "dns", limit)
-    check_vpn()
-    rtc_win = safari("start", "rtc", limit)
-    if dns_win == rtc_win:
-        raise Stopped("无法确认两个独立的 Safari 测试窗口。")
+    owned, unavailable = {}, {}
+    try:
+        for page in ("dns", "rtc"):
+            check_vpn()
+            marker = secrets.token_hex(16) if auto else None
+            try:
+                win = safari("start", page, limit, None, marker)
+            except WindowUnavailable as exc:
+                unavailable[page] = str(exc)
+                continue
+            if any(win == other[0] for other in owned.values()):
+                owned.clear()
+                raise Stopped("无法确认两个独立的 Safari 测试窗口。")
+            owned[page] = (win, marker)
+        if not owned:
+            raise Stopped(next(iter(unavailable.values())))
+        reply = collect(ref, limit, addresses, owned, unavailable)
+        if auto and reply["state"] == "warn":
+            reply["detail"] = reply["detail"].replace("请核对两张 Safari 测试页。", "可手动复测并查看 Safari 页面。")
+        return reply
+    finally:
+        # Only verified windows from this call may be closed. The script checks
+        # ID, one-tab ownership and the exact tagged URL again before closing.
+        if auto:
+            for page, (win, marker) in reversed(list(owned.items())):
+                try:
+                    safari("finish", page, time.monotonic() + 4, win, marker)
+                except (Stopped, OSError):
+                    pass
+
+
+def collect(ref, limit, addresses, owned, unavailable):
     start = time.monotonic()
     stop = min(limit - 5, start + 36)
-    previous, stable = None, 0
-    last = result("warn", "未取得完整样本", "检测页加载超时，请稍后重试。")
+    previous = {}
+    stable = {"dns": 0, "rtc": 0}
+    text = {"dns": "", "rtc": ""}
     while time.monotonic() < stop:
         time.sleep(1.8)
         check_vpn()
-        dns = safari("read", "dns", limit, dns_win)
-        rtc = safari("read", "rtc", limit, rtc_win)
-        key, last, complete = inspect_pages(dns, rtc, ref)
-        stable = stable + 1 if key == previous else 1
-        previous = key
-        if complete and stable >= 3 and time.monotonic() - start >= 12:
-            check_vpn()
-            if reference() != ref:
-                raise Stopped("检测时出口校验值发生变化，请重新检测。")
-            if addresses:
-                last.update(observed_addresses(key))
-                last.update(observed_checks(key, ref))
-            return last
-    if last["state"] == "ok":
-        last = result("warn", "样本仍在变化", "结果未稳定，暂时无法确认。请等待检测页加载完成后重试。")
-    if addresses and stable >= 3 and time.monotonic() - start >= 12:
-        # A timed-out warning may still contain individually observed addresses.
-        check_vpn()
-        if reference() != ref:
-            raise Stopped("检测时出口校验值发生变化，请重新检测。")
-        last.update(observed_addresses(previous))
-        last.update(observed_checks(previous, ref))
-    elif addresses:
-        last.update(rtcOK=None, resolverOK=None)
+        for page, (win, marker) in list(owned.items()):
+            try:
+                text[page] = safari("read", page, limit, win, marker)
+            except WindowUnavailable as exc:
+                del owned[page]
+                unavailable[page] = str(exc)
+                text[page] = ""
+                stable[page] = 0
+            except Exception:
+                # Do not close a window whose check timed out or failed.
+                del owned[page]
+                raise
+        if not owned:
+            raise Stopped(next(iter(unavailable.values())))
+        key, _, complete = inspect_pages(text["dns"], text["rtc"], ref)
+        ips, local, ipv6, status, total, rows = key
+        # The DNS page can keep adding resolvers after WebRTC has settled.
+        values = {"dns": (ips[0], total, rows), "rtc": (ips[1:], local, ipv6, status)}
+        for page in owned:
+            stable[page] = stable[page] + 1 if previous.get(page) == values[page] else 1
+            previous[page] = values[page]
+        if all(stable[p] >= 3 for p in owned) and time.monotonic() - start >= 12:
+            if complete:
+                break
+            if unavailable:
+                checks = observed_checks(key, ref)
+                names = {"dns": "resolverOK", "rtc": "rtcOK"}
+                if all(checks[names[p]] is not None for p in owned):
+                    break
+    check_vpn()
+    if reference() != ref:
+        raise Stopped("检测时出口校验值发生变化，请重新检测。")
+    for page in text:
+        if stable[page] < 3 or time.monotonic() - start < 12:
+            text[page] = ""
+    key, last, _ = inspect_pages(text["dns"], text["rtc"], ref)
+    if unavailable:
+        last["detail"] = " ".join(("DNS" if p == "dns" else "WebRTC") + "：" + why
+                                   for p, why in unavailable.items()) + " " + last["detail"]
+    if addresses:
+        last.update(observed_addresses(key))
+        last.update(observed_checks(key, ref))
     return last
 
 
 if __name__ == "__main__":
     try:
-        reply = run(addresses=sys.argv[1:] == ["--addresses"])
+        args = sys.argv[1:]
+        if args not in ([], ["--addresses"], ["--addresses", "--auto"]):
+            raise Stopped("Safari 命令参数无效。")
+        reply = run(addresses="--addresses" in args, auto="--auto" in args)
     except Stopped as exc:
         reply = result("error", "Safari 实测未完成", str(exc))
     except Exception:
