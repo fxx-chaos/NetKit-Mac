@@ -2,22 +2,17 @@
 
 在菜单栏和原生 WidgetKit 桌面小组件上查看 VPN 入口、公网出口、Safari WebRTC、DNS 和 Claude 遥测设置。打开 Claude 或 ChatGPT 前，可以先核对当前网络和应用防火墙规则。
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/card-dark.png">
-  <img src="docs/card-light.png" alt="NetKit 中号小组件，显示入口、出口、WebRTC、两类 DNS 和遥测状态" width="344">
-</picture>
+![NetKit 桌面小组件的浅色与深色预览，已隐藏所有地址、地区和节点名](./docs/widget-private.png)
 
-*预览使用保留的示例地址和模拟地区。*
+[单独查看预览图](./docs/widget-private.png) · 预览由模拟状态生成，不读取本机网络。
 
 NetKit 针对 **Apps Connect 分流模式、台湾 IPv4 出口和 LuLu** 开发。可以先编译并查看本机状态。完整检查需要与下文匹配的本地配置。仓库不含订阅、节点凭据、防火墙规则导出、地址库或签名证书。
 
 ## 快速开始
 
-需要 Apple Silicon Mac、macOS 14 或更新版本，以及提供 Swift 编译器和 Python 3 的 Xcode Command Line Tools。构建脚本使用系统自带的 zsh。
+需要 Apple Silicon Mac、macOS 14 或更新版本，以及提供 Swift 编译器和 Python 3 的 Xcode Command Line Tools。构建脚本使用系统自带的 zsh。从仓库的 **Code** 菜单克隆或下载项目，进入项目根目录后执行以下命令。
 
 ```sh
-git clone https://github.com/fxx-chaos/NetKit-Mac.git
-cd NetKit-Mac
 NETKIT_NODE='替换为 Apps Connect 中的完整节点名' /bin/zsh -f build.zsh
 build/NetKit.app/Contents/MacOS/NetKit --status
 ```

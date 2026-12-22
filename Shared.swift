@@ -50,11 +50,29 @@ struct CardData:Codable,Equatable {
     func sanitized() -> Self {
         var x=self
         if x.hidden {
+            if x.healthy { x.title = "NetKit" }
             x.entry=nil;x.exit=nil;x.webRTC=nil;x.systemDNS=[];x.safariDNS=[]
             x.entryRegion=nil;x.exitRegion=nil;x.rtcRegion=nil
             x.systemRegions=nil;x.safariRegion=nil
         }
         return x
+    }
+    static func privateExample() -> CardData {
+        var d = CardData()
+        d.title = "NetKit"
+        d.hidden = true
+        d.healthy = true
+        d.stamp = Calendar.current.date(from: DateComponents(year: 2001, month: 1, day: 1, hour: 9, minute: 41))!
+        d.checkedAt = d.stamp
+        d.browserAt = d.stamp
+        d.entryOK = true
+        d.exitOK = true
+        d.rtcOK = true
+        d.dnsOK = true
+        d.resolverOK = true
+        d.code = true
+        d.blocks = 5
+        return d
     }
     static func gallery() -> CardData {
         var d=CardData()
@@ -128,7 +146,10 @@ struct StatusFace:View {
         return color
     }
     var quietInk:Color {contrast == .increased ? .primary:.primary.opacity(0.76)}
-    var title:String {card.stale ? "上次采样 · "+card.title:card.title}
+    var title:String {
+        let label = card.hidden && card.healthy ? "NetKit" : card.title
+        return card.stale ? "上次采样 · " + label : label
+    }
     var gallery:Bool {card.galleryPreview==true}
     var icon:String {card.shouldOpen || gallery ? "network":card.stale ? "clock":card.healthy ? "checkmark.shield.fill":"exclamationmark.shield.fill"}
     var accent:Color {gallery ? .blue:card.stale || card.shouldOpen ? .secondary:card.healthy ? .green:.orange}

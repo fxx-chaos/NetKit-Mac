@@ -60,13 +60,7 @@ extension Dashboard {
         d.testing=job == .safari
         d.webFailed=browserFailure != nil
         #if PREVIEW || SMOKE
-        d.title="示例节点";d.healthy=true;d.hidden=false
-        d.entry="192.0.2.12";d.exit="198.51.100.22";d.webRTC="198.51.100.22"
-        d.systemDNS=["1.1.1.1","8.8.8.8"];d.safariDNS=(1...83).map{"203.0.113.\($0)"}
-        d.browserAt=Date();d.checkedAt=Date();d.code=true;d.blocks=5
-        d.entryRegion="日本";d.exitRegion="台湾";d.rtcRegion="台湾"
-        d.systemRegions=["全球任播","全球任播"];d.safariRegion="台湾"
-        d.entryOK=true;d.exitOK=true;d.dnsOK=true;d.rtcOK=true;d.resolverOK=true
+        d = CardData.privateExample()
         #endif
         return d
     }

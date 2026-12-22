@@ -41,3 +41,27 @@ secrets/
 private/
 backup/
 credentials/
+
+# Keep captures, exported profiles and local service logs off the public tree.
+*.mobileconfig
+*.ovpn
+*.conf
+*.pcap*
+*.har
+*.trace
+*.ips
+*.networkextension
+*.cer
+*.crt
+*.pfx
+*.der
+*.toml
+*.csv
+*.heic
+*.jp*g
+*.png
+*.mov
+*.mp4
+*.webp
+*.tiff
+!docs/widget-private.png
